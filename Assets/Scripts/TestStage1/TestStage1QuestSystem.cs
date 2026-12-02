@@ -15,6 +15,7 @@ public class TestStage1QuestSystem : MonoBehaviour
     private const int Count = 3;
     private const string StateMessage = "TestStage1.QuestState.v3";
     private const string SelectMessage = "TestStage1.SelectQuest.v3";
+    private const string ProgressMessage = "TestStage1.ReportQuestProgress.v1";
     private static readonly string[] TaskNames = { "Task1", "Task2", "Task3" };
     private struct Quest { public TestStage1QuestKind Kind; public TestStage1QuestElement Element; public int Progress, Target; public float StartedAt; }
     private static readonly Quest[] quests = new Quest[Count];
@@ -39,15 +40,17 @@ public class TestStage1QuestSystem : MonoBehaviour
     private readonly List<Button> buttons = new();
     private bool initialized, stateRegistered, selectRegistered, connectionRegistered;
     private float nextSync;
+    private float nextInitializationWarningTime;
     private AudioSource completionAudioSource;
     private static AudioClip completionClip;
-    private static int lastCountedSlimeId;
+    private bool progressRegistered;
+    private float nextCountdownBoardRefresh;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics() { ResetRuntimeState(); QuestChanged = null; RunCompleted = null; }
     public static void ResetRuntimeState()
     {
-        Array.Clear(quests, 0, quests.Length); ActiveQuestIndex = 0; lastCountedSlimeId = 0;
+        Array.Clear(quests, 0, quests.Length); ActiveQuestIndex = 0;
         CompletedQuestCount = CollectionQuestCount = HuntQuestCount = 0;
         CollectionTotalSeconds = HuntTotalSeconds = ElapsedSeconds = 0f;
         RemainingSeconds = TestStage1GameSettings.CountdownSeconds; IsRunComplete = HasActiveQuest = false;
@@ -56,6 +59,12 @@ public class TestStage1QuestSystem : MonoBehaviour
     private void Update()
     {
         RegisterNetwork(); if (!initialized) Initialize();
+        if (initialized && TestStage1GameSettings.Mode == TestStage1GameMode.Countdown
+            && Time.unscaledTime >= nextCountdownBoardRefresh)
+        {
+            nextCountdownBoardRefresh = Time.unscaledTime + 1f;
+            RefreshBoard();
+        }
         if (!initialized || IsRunComplete || !IsAuthority()) return;
         ElapsedSeconds += Time.deltaTime;
         if (TestStage1GameSettings.Mode == TestStage1GameMode.Countdown)
@@ -67,16 +76,37 @@ public class TestStage1QuestSystem : MonoBehaviour
         var n = NetworkManager.Singleton; if (n == null) return;
         if (stateRegistered) n.CustomMessagingManager.UnregisterNamedMessageHandler(StateMessage);
         if (selectRegistered) n.CustomMessagingManager.UnregisterNamedMessageHandler(SelectMessage);
+        if (progressRegistered) n.CustomMessagingManager.UnregisterNamedMessageHandler(ProgressMessage);
         if (connectionRegistered) n.OnClientConnectedCallback -= OnConnected;
     }
     private void Initialize()
     {
-        var board = FindObject("taskboard"); if (board == null) return;
+        var board = FindObject("taskboard");
+        if (board == null)
+        {
+            LogInitializationIssue("找不到任務板 taskboard");
+            return;
+        }
+        var pendingTexts = new List<TMP_Text>(Count);
         for (int i = 0; i < Count; i++)
         {
-            var child = FindChild(board.transform, TaskNames[i]); var text = child == null ? null : child.GetComponent<TMP_Text>(); if (text == null) return;
-            texts.Add(text); var button = text.GetComponent<Button>() ?? text.gameObject.AddComponent<Button>(); button.targetGraphic = text;
-            int index = i; button.onClick.AddListener(() => SelectQuest(index)); buttons.Add(button);
+            var child = FindChild(board.transform, TaskNames[i]);
+            var text = child == null ? null : child.GetComponent<TMP_Text>();
+            if (text == null)
+            {
+                LogInitializationIssue($"任務板缺少 {TaskNames[i]} 或其 TMP_Text");
+                return;
+            }
+            pendingTexts.Add(text);
+        }
+        foreach (var text in pendingTexts)
+        {
+            texts.Add(text);
+            var button = text.GetComponent<Button>() ?? text.gameObject.AddComponent<Button>();
+            button.targetGraphic = text;
+            int index = texts.Count - 1;
+            button.onClick.AddListener(() => SelectQuest(index));
+            buttons.Add(button);
         }
         initialized = true;
         if (IsAuthority() && !HasActiveQuest) { for (int i = 0; i < Count; i++) quests[i] = Create((TestStage1QuestKind)i); HasActiveQuest = true; Broadcast(); QuestChanged?.Invoke(); }
@@ -87,6 +117,7 @@ public class TestStage1QuestSystem : MonoBehaviour
         var n = NetworkManager.Singleton; if (n == null) return;
         if (n.IsClient && !stateRegistered) { n.CustomMessagingManager.RegisterNamedMessageHandler(StateMessage, ReceiveState); stateRegistered = true; }
         if (n.IsServer && !selectRegistered) { n.CustomMessagingManager.RegisterNamedMessageHandler(SelectMessage, ReceiveSelection); selectRegistered = true; }
+        if (n.IsServer && !progressRegistered) { n.CustomMessagingManager.RegisterNamedMessageHandler(ProgressMessage, ReceiveProgress); progressRegistered = true; }
         if (n.IsServer && !connectionRegistered) { n.OnClientConnectedCallback += OnConnected; connectionRegistered = true; }
     }
 
@@ -111,34 +142,49 @@ public class TestStage1QuestSystem : MonoBehaviour
     }
     public static void ReportFireflyCollected()
     {
-        var s = FindAuthorityInstance(); if (s == null || !HasActiveQuest || IsRunComplete) return;
-        for (int i = Count - 1; i >= 0 && !IsRunComplete; i--)
-            if (quests[i].Kind == TestStage1QuestKind.Firefly) s.Advance(i);
+        ReportProgress(TestStage1QuestKind.Firefly, TestStage1QuestElement.Any);
     }
     public static void ReportMineralMined(TestStage1QuestElement e)
     {
-        var s = FindAuthorityInstance(); if (s == null || !HasActiveQuest || IsRunComplete) return;
-        for (int i = Count - 1; i >= 0 && !IsRunComplete; i--)
-            if (quests[i].Kind == TestStage1QuestKind.Mining && quests[i].Element == e) s.Advance(i);
+        ReportProgress(TestStage1QuestKind.Mining, e);
     }
     public static void ReportSlimeDefeated(TestStage1SlimeSmallController slime)
     {
-        var s = FindAuthorityInstance();
-        if (s == null || !HasActiveQuest || IsRunComplete) return;
-        int slimeId = slime == null ? 0 : slime.GetInstanceID();
-        if (slimeId != 0 && lastCountedSlimeId == slimeId) return;
-        lastCountedSlimeId = slimeId;
         var defeatedElement = slime == null ? TestStage1QuestElement.Any : QuestElementFromPower(slime.ElementPower);
-        for (int i = Count - 1; i >= 0 && !IsRunComplete; i--)
-            if (quests[i].Kind == TestStage1QuestKind.Hunt
-                && (quests[i].Element == TestStage1QuestElement.Any || quests[i].Element == defeatedElement))
-                s.Advance(i);
+        ReportProgress(TestStage1QuestKind.Hunt, defeatedElement);
     }
-    private static TestStage1QuestSystem FindAuthorityInstance()
+    private static void ReportProgress(TestStage1QuestKind kind, TestStage1QuestElement element)
     {
-        foreach (var system in FindObjectsByType<TestStage1QuestSystem>(FindObjectsSortMode.None))
-            if (system != null && system.isActiveAndEnabled && system.IsAuthority()) return system;
-        return null;
+        if (!HasActiveQuest || IsRunComplete) return;
+        var system = FindFirstObjectByType<TestStage1QuestSystem>();
+        if (system == null) return;
+        if (system.IsAuthority())
+        {
+            system.ApplyProgress(kind, element);
+            return;
+        }
+
+        var network = NetworkManager.Singleton;
+        if (network == null || !network.IsListening || !network.IsClient) return;
+        using var writer = new FastBufferWriter(2, Allocator.Temp);
+        writer.WriteValueSafe((byte)kind);
+        writer.WriteValueSafe((byte)element);
+        network.CustomMessagingManager.SendNamedMessage(ProgressMessage, NetworkManager.ServerClientId, writer);
+    }
+    private void ApplyProgress(TestStage1QuestKind kind, TestStage1QuestElement element)
+    {
+        if (!IsAuthority() || !HasActiveQuest || IsRunComplete) return;
+        for (int i = Count - 1; i >= 0 && !IsRunComplete; i--)
+        {
+            var quest = quests[i];
+            if (quest.Kind != kind) continue;
+            bool matches = kind == TestStage1QuestKind.Hunt
+                ? quest.Element == TestStage1QuestElement.Any || quest.Element == element
+                : kind == TestStage1QuestKind.Mining
+                    ? quest.Element == element
+                    : true;
+            if (matches) Advance(i);
+        }
     }
     private static TestStage1QuestElement QuestElementFromPower(TestStage1ElementPower power) => power switch
     {
@@ -158,7 +204,18 @@ public class TestStage1QuestSystem : MonoBehaviour
         CompletedQuestCount++;
         PlayQuestCompleteSound();
         if (TestStage1GameSettings.Mode == TestStage1GameMode.QuestCount && CompletedQuestCount >= TestStage1GameSettings.RequiredQuestCount) { CompleteRun(); return; }
-        quests[questIndex] = Create((TestStage1QuestKind)UnityEngine.Random.Range(0, 3)); Broadcast(); RefreshBoard(); QuestChanged?.Invoke();
+        quests[questIndex] = Create(ChooseBalancedQuestKind(questIndex)); Broadcast(); RefreshBoard(); QuestChanged?.Invoke();
+    }
+    private static TestStage1QuestKind ChooseBalancedQuestKind(int replacedIndex)
+    {
+        var counts = new int[3];
+        for (int i = 0; i < Count; i++)
+            if (i != replacedIndex) counts[(int)quests[i].Kind]++;
+        int minimum = Mathf.Min(counts);
+        var candidates = new List<TestStage1QuestKind>(3);
+        for (int i = 0; i < counts.Length; i++)
+            if (counts[i] == minimum) candidates.Add((TestStage1QuestKind)i);
+        return candidates[UnityEngine.Random.Range(0, candidates.Count)];
     }
     private static Quest Create(TestStage1QuestKind kind)
     {
@@ -176,12 +233,42 @@ public class TestStage1QuestSystem : MonoBehaviour
     {
         var n = NetworkManager.Singleton; if (n == null) return; using var w = new FastBufferWriter(4, Allocator.Temp); w.WriteValueSafe(index); n.CustomMessagingManager.SendNamedMessage(SelectMessage, NetworkManager.ServerClientId, w);
     }
-    private static void ReceiveSelection(ulong sender, FastBufferReader r) { r.ReadValueSafe(out int i); FindFirstObjectByType<TestStage1QuestSystem>()?.ApplySelection(i); }
+    private static void ReceiveSelection(ulong sender, FastBufferReader r)
+    {
+        if (!IsAuthorizedSender(sender)) return;
+        r.ReadValueSafe(out int i);
+        FindFirstObjectByType<TestStage1QuestSystem>()?.ApplySelection(i);
+    }
+    private static void ReceiveProgress(ulong sender, FastBufferReader reader)
+    {
+        if (!IsAuthorizedSender(sender)) return;
+        reader.ReadValueSafe(out byte kindValue);
+        reader.ReadValueSafe(out byte elementValue);
+        if (!Enum.IsDefined(typeof(TestStage1QuestKind), kindValue)
+            || !Enum.IsDefined(typeof(TestStage1QuestElement), elementValue)) return;
+        FindFirstObjectByType<TestStage1QuestSystem>()?.ApplyProgress(
+            (TestStage1QuestKind)kindValue,
+            (TestStage1QuestElement)elementValue);
+    }
+    private static bool IsAuthorizedSender(ulong sender)
+    {
+        var network = NetworkManager.Singleton;
+        if (network == null || !network.IsServer) return false;
+        if (TestStage1DebugMode.IsEnabled) return TestStage1DebugMode.IsServer;
+        return network.IsHost && sender == network.LocalClientId;
+    }
     private void CompleteRun() { IsRunComplete = true; HasActiveQuest = false; Save(); Broadcast(); RefreshBoard(); RunCompleted?.Invoke(); }
     private void RefreshBoard()
     {
         if (texts.Count != Count) return;
-        for (int i = 0; i < Count; i++) { texts[i].text = IsRunComplete ? (i == 0 ? "通關！" : "") : $"{(i == ActiveQuestIndex ? "▶ " : "　")}{Describe(quests[i])}"; texts[i].color = i == ActiveQuestIndex ? new Color32(105, 48, 12, 255) : new Color32(48, 34, 24, 255); }
+        string timer = TestStage1GameSettings.Mode == TestStage1GameMode.Countdown
+            ? $"　倒數：{FormatCountdown(RemainingSeconds)}" : "";
+        for (int i = 0; i < Count; i++) { texts[i].text = IsRunComplete ? (i == 0 ? "通關！" : "") : $"{(i == ActiveQuestIndex ? "▶ " : "　")}{Describe(quests[i])}{(i == 0 ? timer : "")}"; texts[i].color = i == ActiveQuestIndex ? new Color32(105, 48, 12, 255) : new Color32(48, 34, 24, 255); }
+    }
+    private static string FormatCountdown(float seconds)
+    {
+        int total = Mathf.CeilToInt(Mathf.Max(0f, seconds));
+        return $"{total / 60:00}:{total % 60:00}";
     }
     private static string Describe(Quest q)
     {
@@ -238,6 +325,12 @@ public class TestStage1QuestSystem : MonoBehaviour
     }
     private static GameObject FindObject(string name) { foreach (var root in SceneManager.GetActiveScene().GetRootGameObjects()) { var f = FindChild(root.transform, name); if (f != null) return f.gameObject; } return null; }
     private static Transform FindChild(Transform root, string name) { if (root.name == name) return root; for (int i = 0; i < root.childCount; i++) { var f = FindChild(root.GetChild(i), name); if (f != null) return f; } return null; }
+    private void LogInitializationIssue(string message)
+    {
+        if (Time.unscaledTime < nextInitializationWarningTime) return;
+        nextInitializationWarningTime = Time.unscaledTime + 5f;
+        Debug.LogWarning($"[TestStage1QuestSystem] {message}; will retry initialization.", this);
+    }
     private static TestStage1QuestElement GuessElement(string s) { s = s.ToLowerInvariant(); if (s.Contains("flame") || s.Contains("fire")) return TestStage1QuestElement.Fire; if (s.Contains("land") || s.Contains("earth")) return TestStage1QuestElement.Land; if (s.Contains("wind")) return TestStage1QuestElement.Wind; if (s.Contains("water")) return TestStage1QuestElement.Water; return TestStage1QuestElement.Any; }
     public static string ElementName(TestStage1QuestElement e) => e switch { TestStage1QuestElement.Fire => "火", TestStage1QuestElement.Land => "土", TestStage1QuestElement.Wind => "風", TestStage1QuestElement.Water => "水", _ => "任意" };
     private static string Format(float s) => $"{Mathf.FloorToInt(s / 60):00}:{Mathf.FloorToInt(s) % 60:00}";

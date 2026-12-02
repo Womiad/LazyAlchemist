@@ -38,7 +38,7 @@ public class TestStage1StaffMagicAttackController : MonoBehaviour
     [SerializeField, Range(0f, 1f)] private float magicAudioVolume = 0.7f;
 
     [Header("Damage")]
-    [SerializeField] private float attackRadius = 5f;
+    [SerializeField] private float attackRadius = 2f;
     [SerializeField] private LayerMask damageMask = ~0;
     [SerializeField] private bool showDebugAttackRange = true;
     [SerializeField] private float debugAttackRangeSeconds = 1f;
@@ -135,6 +135,8 @@ public class TestStage1StaffMagicAttackController : MonoBehaviour
             Debug.LogWarning($"TestStage1 magic effect is missing for {element} under {MagicRootName}.");
             return;
         }
+
+        if (broadcast && !TestStage1ActionCooldown.TryUseSkill()) return;
 
         PlayEffect(CreateRuntimeEffect(effect));
         if (broadcast)

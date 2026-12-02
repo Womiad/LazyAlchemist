@@ -21,6 +21,9 @@ public class HostStartGameUI : MonoBehaviour
     {
         if (NetworkManager.Singleton == null || !NetworkManager.Singleton.IsHost
             || NetworkManager.Singleton.ConnectedClientsIds.Count < 2) return;
+
+        var previousMatrix = GUI.matrix;
+        GUI.matrix = previousMatrix * Matrix4x4.Scale(new Vector3(1.45f, 1.45f, 1f));
         var rect = new Rect(24f, 24f, 300f, 180f);
         GUI.Box(rect, "遊戲模式設定");
         if (GUI.Toggle(new Rect(42f, 55f, 120f, 28f), gameMode == TestStage1GameMode.Countdown, "倒數模式")) gameMode = TestStage1GameMode.Countdown;
@@ -29,6 +32,7 @@ public class HostStartGameUI : MonoBehaviour
         countdownMinutesText = GUI.TextField(new Rect(170f, 90f, 100f, 25f), countdownMinutesText);
         GUI.Label(new Rect(42f, 126f, 125f, 25f), "完成任務數：");
         questCountText = GUI.TextField(new Rect(170f, 124f, 100f, 25f), questCountText);
+        GUI.matrix = previousMatrix;
         if (float.TryParse(countdownMinutesText, out var minutes)) SetCountdownMinutes(minutes);
         if (int.TryParse(questCountText, out var quests)) SetRequiredQuestCount(quests);
     }

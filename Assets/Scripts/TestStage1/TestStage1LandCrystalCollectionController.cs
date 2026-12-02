@@ -79,6 +79,7 @@ public class TestStage1LandCrystalCollectionController : MonoBehaviour
 
     private void CollectLandCrystal()
     {
+        if (!TestStage1ActionCooldown.TryUseGather()) return;
         ApplyCollectedState(true);
         BroadcastLandCrystalCollected();
     }

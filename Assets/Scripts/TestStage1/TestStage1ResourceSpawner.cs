@@ -16,6 +16,7 @@ public class TestStage1ResourceSpawner : MonoBehaviour
     private TestStage1QuestKind lastKind = (TestStage1QuestKind)255;
     private TestStage1QuestElement lastElement = (TestStage1QuestElement)255;
     private float nextMineralMaintenanceTime;
+    private float nextMineralWarningTime;
     private bool initialized;
 
     private void OnEnable() { TestStage1QuestSystem.QuestChanged += RefreshForQuest; }
@@ -65,7 +66,6 @@ public class TestStage1ResourceSpawner : MonoBehaviour
         lastKind = TestStage1QuestSystem.CurrentKind; lastElement = TestStage1QuestSystem.CurrentElement;
         foreach (var firefly in fireflies) if (firefly != null) firefly.SetActive(false);
         activeFirefly = null;
-        PruneSpawnedMinerals();
         foreach (var mineral in mineralSources) if (mineral != null) mineral.SetActive(false);
 
         if (TestStage1QuestSystem.HasOfferedQuest(TestStage1QuestKind.Firefly)) SpawnFirefly();
@@ -73,6 +73,8 @@ public class TestStage1ResourceSpawner : MonoBehaviour
             EnsureMinerals(TestStage1QuestSystem.CurrentElement);
         else if (TestStage1QuestSystem.TryGetOfferedQuestElement(TestStage1QuestKind.Mining, out var miningElement))
             EnsureMinerals(miningElement);
+        else
+            ClearSpawnedMinerals();
     }
 
     private void SpawnFirefly()
@@ -86,43 +88,79 @@ public class TestStage1ResourceSpawner : MonoBehaviour
 
     private void EnsureMinerals(TestStage1QuestElement targetElement)
     {
-        if (mineralSources.Count == 0 || mineralPoints.Count == 0) return;
+        if (mineralSources.Count == 0)
+        {
+            LogMineralSetupIssue("找不到礦物範本");
+            return;
+        }
+        if (mineralPoints.Count == 0)
+        {
+            LogMineralSetupIssue("找不到礦物生成點");
+            return;
+        }
         PruneSpawnedMinerals();
-        bool hasTarget = spawnedMinerals.Exists(item => item != null && item.activeInHierarchy
+        var targetMineral = spawnedMinerals.Find(item => item != null && item.activeInHierarchy
             && item.GetComponent<TestStage1MineableMineral>()?.Element == targetElement);
-        if (!hasTarget && spawnedMinerals.Count >= 2)
+
+        // The selected mining objective must always have a live matching mineral.
+        // Replace a non-target mineral first so a full two-point field cannot block it.
+        if (targetMineral == null)
         {
             var replaced = spawnedMinerals.Find(item => item != null
                 && item.GetComponent<TestStage1MineableMineral>()?.Element != targetElement);
             if (replaced != null) { spawnedMinerals.Remove(replaced); Destroy(replaced); }
+
+            var targetPoint = FindAvailableMineralPoint();
+            var targetSource = FindMineralSource(targetElement);
+            if (targetPoint == null)
+            {
+                LogMineralSetupIssue("沒有可用礦物生成點");
+                return;
+            }
+            if (targetSource == null)
+            {
+                LogMineralSetupIssue($"找不到 {TestStage1QuestSystem.ElementName(targetElement)} 元素礦物範本");
+                return;
+            }
+            SpawnMineral(targetSource, targetElement, targetPoint);
         }
+
+        // One matching mineral is the guarantee; a second mineral is optional and
+        // can be any element for variety.
+        if (spawnedMinerals.Count >= 2) return;
+        var extraPoint = FindAvailableMineralPoint();
+        if (extraPoint == null) return;
+        var source = mineralSources[UnityEngine.Random.Range(0, mineralSources.Count)];
+        SpawnMineral(source, GuessElement(source.name), extraPoint);
+    }
+
+    private Transform FindAvailableMineralPoint()
+    {
         var points = new List<Transform>(mineralPoints);
-        points.RemoveAll(point => spawnedMinerals.Exists(item => item != null && item.activeInHierarchy
+        points.RemoveAll(point => point == null || spawnedMinerals.Exists(item => item != null && item.activeInHierarchy
             && Vector3.SqrMagnitude(item.transform.position - point.position) < .25f));
-        Shuffle(points);
-        var count = Mathf.Min(Mathf.Max(0, 2 - spawnedMinerals.Count), points.Count);
-        for (var i = 0; i < count; i++)
+        if (points.Count == 0) return null;
+        return points[UnityEngine.Random.Range(0, points.Count)];
+    }
+
+    private GameObject SpawnMineral(GameObject source, TestStage1QuestElement element, Transform point)
+    {
+        var instance = Instantiate(source, point.position, point.rotation, source.transform.parent);
+        instance.name = source.name + "_Quest";
+        instance.SetActive(true);
+        var mineable = instance.GetComponent<TestStage1MineableMineral>() ?? instance.AddComponent<TestStage1MineableMineral>();
+        mineable.Configure(element);
+        spawnedMinerals.Add(instance);
+        return instance;
+    }
+
+    private void ClearSpawnedMinerals()
+    {
+        foreach (var mineral in spawnedMinerals)
         {
-            GameObject source;
-            TestStage1QuestElement spawnedElement;
-            if (!hasTarget)
-            {
-                source = FindMineralSource(targetElement) ?? mineralSources[0];
-                spawnedElement = targetElement;
-                hasTarget = true;
-            }
-            else
-            {
-                source = mineralSources[UnityEngine.Random.Range(0, mineralSources.Count)];
-                spawnedElement = GuessElement(source.name);
-            }
-            var instance = Instantiate(source, points[i].position, points[i].rotation, source.transform.parent);
-            instance.name = source.name + "_Quest";
-            instance.SetActive(true);
-            var mineable = instance.GetComponent<TestStage1MineableMineral>() ?? instance.AddComponent<TestStage1MineableMineral>();
-            mineable.Configure(spawnedElement);
-            spawnedMinerals.Add(instance);
+            if (mineral != null) Destroy(mineral);
         }
+        spawnedMinerals.Clear();
     }
 
     private void TryCollectFirefly()
@@ -148,8 +186,13 @@ public class TestStage1ResourceSpawner : MonoBehaviour
         foreach (var source in mineralSources) if (GuessElement(source.name) == element) return source;
         return null;
     }
+    private void LogMineralSetupIssue(string message)
+    {
+        if (Time.unscaledTime < nextMineralWarningTime) return;
+        nextMineralWarningTime = Time.unscaledTime + 5f;
+        Debug.LogWarning($"[TestStage1ResourceSpawner] {message}; mining quest mineral cannot be guaranteed.", this);
+    }
     private void PruneSpawnedMinerals() { spawnedMinerals.RemoveAll(item => item == null || !item.activeInHierarchy); }
-    private static void Shuffle<T>(IList<T> list) { for (var i = list.Count - 1; i > 0; i--) { var j = UnityEngine.Random.Range(0, i + 1); (list[i], list[j]) = (list[j], list[i]); } }
     private static bool IsUi(Transform node) { for (var p = node; p != null; p = p.parent) if (p.GetComponent<Canvas>() != null || p.name == "taskboard") return true; return false; }
     private static bool IsAuthority() { var nm = Unity.Netcode.NetworkManager.Singleton; return TestStage1DebugMode.IsEnabled ? TestStage1DebugMode.IsServer : nm == null || !nm.IsListening || nm.IsServer; }
     public static TestStage1QuestElement GuessElement(string value)

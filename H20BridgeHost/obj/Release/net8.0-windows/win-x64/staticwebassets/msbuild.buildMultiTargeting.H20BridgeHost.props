@@ -1,0 +1,3 @@
+﻿<Project>
+  <Import Project="..\build\H20BridgeHost.props" />
+</Project>

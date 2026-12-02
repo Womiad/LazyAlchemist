@@ -107,6 +107,7 @@ public class TestStage1WaterCrystalCollectionController : MonoBehaviour
 
     private void CollectWaterCrystal()
     {
+        if (!TestStage1ActionCooldown.TryUseGather()) return;
         ApplyCollectedState(true);
         BroadcastWaterCrystalCollected();
     }

@@ -1,0 +1,23 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v8.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v8.0": {
+      "H20BridgeHost/1.0.0": {
+        "runtime": {
+          "H20BridgeHost.dll": {}
+        }
+      }
+    }
+  },
+  "libraries": {
+    "H20BridgeHost/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}

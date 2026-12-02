@@ -114,6 +114,7 @@ public class TestStage1FireflyCollectionController : MonoBehaviour
 
     private void CollectFirefly()
     {
+        if (!TestStage1ActionCooldown.TryUseGather()) return;
         ApplyCollectedState(true);
         BroadcastFireflyCollected();
     }

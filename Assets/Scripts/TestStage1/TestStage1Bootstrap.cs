@@ -54,6 +54,8 @@ public static class TestStage1Bootstrap
         EnsureComponent<TestStage1ItemInventoryController>(managerObject);
         EnsureComponent<TestStage1PressFPromptController>(managerObject);
         EnsureComponent<TestStage1QuestSystem>(managerObject);
+        EnsureComponent<H20PhysiologicalSync>(managerObject);
+        EnsureComponent<TestStage1CooldownHandGlow>(managerObject);
         EnsureComponent<TestStage1ResourceSpawner>(managerObject);
         EnsureComponent<TestStage1BookUIController>(managerObject);
         EnsureComponent<TestStage1ElementDragController>(managerObject);
@@ -83,6 +85,7 @@ public static class TestStage1Bootstrap
         TestStage1WaterCrystalCollectionController.ResetRuntimeState();
         TestStage1SlimeHuntController.ResetRuntimeState();
         TestStage1QuestSystem.ResetRuntimeState();
+        TestStage1ActionCooldown.Reset();
         TestStage1PressFPromptController.ResetRuntimeState();
     }
 

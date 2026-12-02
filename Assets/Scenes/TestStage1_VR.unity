@@ -28539,7 +28539,7 @@ MonoBehaviour:
   windMagicAudioClip: {fileID: 8300000, guid: 989bd37d2f820124e9f5197fccd9c9ff, type: 3}
   waterMagicAudioClip: {fileID: 8300000, guid: 94b065ff937be8f45ad5ba0596bbd5bb, type: 3}
   magicAudioVolume: 0.7
-  attackRadius: 5
+  attackRadius: 2
   damageMask:
     serializedVersion: 2
     m_Bits: 4294967295

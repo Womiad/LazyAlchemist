@@ -19,6 +19,7 @@ public class TestStage1MineableMineral : MonoBehaviour
     private float nextHitTime;
     private int health;
     private Transform healthBar;
+    private RectTransform healthBarRect;
     private Image healthFill;
     private AudioSource audioSource;
 
@@ -68,19 +69,21 @@ public class TestStage1MineableMineral : MonoBehaviour
     {
         if (healthBar == null) return;
         var mineralBounds = GetBounds();
-        healthBar.position = new Vector3(
-            mineralBounds.center.x,
-            mineralBounds.max.y + .25f,
-            mineralBounds.center.z);
+        healthBar.position = mineralBounds.center + Vector3.up * (mineralBounds.extents.y + .25f);
         var camera = Camera.main;
         if (camera != null)
-            healthBar.rotation = Quaternion.LookRotation(camera.transform.position - healthBar.position, camera.transform.up);
+        {
+            var cameraForward = Vector3.ProjectOnPlane(camera.transform.forward, Vector3.up);
+            if (cameraForward.sqrMagnitude > .001f)
+                healthBar.rotation = Quaternion.LookRotation(cameraForward, Vector3.up);
+        }
     }
 
     private void Hit()
     {
         if (!HasPickaxeEquipped()) return;
         if (!HasElementAdvantage(TestStage1HandState.ElementPower, element)) return;
+        if (!TestStage1ActionCooldown.TryUseGather()) return;
         nextHitTime = Time.time + hitCooldown;
         health = Mathf.Max(0, health - 1);
         if (hitClip != null) audioSource.PlayOneShot(hitClip);
@@ -95,9 +98,11 @@ public class TestStage1MineableMineral : MonoBehaviour
     {
         if (healthFill != null) { UpdateHealthBar(); return; }
         var root = new GameObject("MiningHealthBar", typeof(RectTransform), typeof(Canvas));
-        healthBar = root.transform; healthBar.SetParent(transform, false); healthBar.localPosition = Vector3.up * 1.5f;
+        healthBar = root.transform;
         var canvas = root.GetComponent<Canvas>(); canvas.renderMode = RenderMode.WorldSpace; canvas.sortingOrder = 50;
-        var rootRect = root.GetComponent<RectTransform>(); rootRect.sizeDelta = new Vector2(120f, 14f); rootRect.localScale = Vector3.one * .006f;
+        healthBarRect = root.GetComponent<RectTransform>();
+        healthBarRect.sizeDelta = new Vector2(120f, 14f);
+        healthBarRect.localScale = Vector3.one * .006f;
 
         var background = new GameObject("Background", typeof(RectTransform), typeof(Image));
         background.transform.SetParent(root.transform, false);

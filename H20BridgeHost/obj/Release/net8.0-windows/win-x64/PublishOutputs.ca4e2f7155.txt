@@ -1,0 +1,2 @@
+D:\Unity\LazyAlchemist\H20BridgeHost\bin\Release\net8.0-windows\win-x64\publish\H20BridgeHost.pdb
+D:\Unity\LazyAlchemist\H20BridgeHost\bin\Release\net8.0-windows\win-x64\publish\H20BridgeHost.exe
